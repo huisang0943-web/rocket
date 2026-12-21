@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>탈출속도와 중력장 시뮬레이션</title>
+<style>
+:root{color-scheme:dark;--bg:#08111f;--panel:#111e31;--line:#263a55;--text:#e8f0fb;--muted:#9db0c9;--accent:#65c8ff;--good:#62dfa3;--warn:#ffcb70}
+*{box-sizing:border-box}
+html,body{width:100%;height:100%;margin:0}
+body{overflow:hidden;background:radial-gradient(circle at 50% 0,#172d49 0,#08111f 55%);color:var(--text);font-family:system-ui,-apple-system,'Segoe UI',sans-serif;padding:12px}
+main{width:100%;height:calc(100dvh - 24px);max-width:none;margin:0}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,350px);gap:14px;width:100%;height:100%;min-height:0}
+.panel{background:#101d30ef;border:1px solid var(--line);border-radius:16px;padding:14px;box-shadow:0 12px 35px #0003;min-width:0;min-height:0}
+.scene{padding:12px;display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0}
+canvas{width:100%;height:100%;flex:1 1 auto;min-height:0;display:block;border-radius:12px;background:linear-gradient(#071326,#0a1c32)}
+.controls{display:flex;flex-direction:column;justify-content:space-evenly;gap:18px;overflow-y:auto}
+.control label{display:flex;justify-content:space-between;gap:10px;font-weight:650}
+.control small{display:block;color:var(--muted);margin-top:5px}
+input[type=range]{width:100%;accent-color:var(--accent);margin:12px 0 0}
+.value{color:var(--accent);font-variant-numeric:tabular-nums}
+.buttons{display:flex;gap:9px;flex-wrap:wrap}
+button{border:1px solid #3a5879;background:#1a3452;color:var(--text);padding:10px 15px;border-radius:10px;font-weight:700;cursor:pointer}
+button.primary{background:#17628c;border-color:#268cbd}
+button:hover{filter:brightness(1.15)}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;flex:0 0 auto}
+.stat{background:#0b1728;border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}
+.stat span{display:block;color:var(--muted);font-size:12px}
+.stat strong{display:block;font-size:clamp(14px,1.35vw,18px);margin-top:5px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.status{padding:11px;border-radius:10px;background:#172a40;line-height:1.5;flex:0 0 auto}
+.status.good{border:1px solid #2c805d;color:var(--good)}
+.status.warn{border:1px solid #8a6832;color:var(--warn)}
+.status.neutral{border:1px solid #36516e;color:#b9d9f7}
+.bottom{margin-top:auto}
+.bottom h2{font-size:17px;margin:0 0 10px}
+.bar{height:10px;background:#26374d;border-radius:99px;overflow:hidden;margin-top:8px}
+.bar>div{height:100%;background:linear-gradient(90deg,#55b8ff,#65dfa3);width:50%;transition:width .15s}
+.note{color:var(--muted);font-size:13px;line-height:1.65;margin-top:14px}
+@media(max-width:900px){
+  html,body{height:auto;min-height:100%}
+  body{overflow:auto;padding:10px}
+  main{height:auto;min-height:calc(100dvh - 20px)}
+  .layout{height:auto;min-height:calc(100dvh - 20px);grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(380px,62dvh) auto}
+  .scene{min-height:380px}
+  canvas{min-height:0}
+  .controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:18px;overflow:visible}
+  .buttons,.bottom{grid-column:1/-1}
+}
+@media(max-width:560px){
+  .layout{grid-template-rows:minmax(320px,52dvh) auto}
+  .scene{min-height:320px;padding:9px}
+  .controls{grid-template-columns:1fr}
+  .buttons,.bottom{grid-column:auto}
+  .stats{gap:7px}
+  .stat{padding:9px}
+}
+</style></head>
+<body><main>
+
+<div class="layout">
+<section class="panel scene"><canvas id="space" width="760" height="420" aria-label="지구와 우주선의 운동 시뮬레이션"></canvas><div class="stats">
+<div class="stat"><span>현재 고도</span><strong id="alt">0 km</strong></div><div class="stat"><span>현재 속력</span><strong id="vel">0 km/s</strong></div><div class="stat"><span>운동에너지 / 질량</span><strong id="ke">0 MJ/kg</strong></div><div class="stat"><span>역학적 에너지 / 질량</span><strong id="energy">0 MJ/kg</strong></div>
+</div><div id="status" class="status neutral">속도를 설정하고 시작을 눌러 보세요.</div></section>
+<aside class="panel controls">
+<div class="control"><label for="mass">우주선 질량 <span class="value" id="massVal">1,000 kg</span></label><input id="mass" type="range" min="500" max="10000" step="100" value="1000"></div><div class="control"><label for="thrust">추진력(힘) <span class="value" id="thrustVal">1,130,000 N</span></label><input id="thrust" type="range" min="100000" max="20000000" step="100000" value="1130000"><small>추진력은 처음 10초 동안 작용한 뒤 꺼집니다.</small></div>
+
+<div class="control"><label for="scale">시뮬레이션 시간 배율 <span class="value" id="scaleVal">1.0배</span></label><input id="scale" type="range" min="0.2" max="5" step="0.2" value="1"><small>실제 시간보다 빠르게 또는 느리게 관찰합니다.</small></div>
+<div class="buttons"><button class="primary" id="start">시작</button><button id="pause">일시정지</button><button id="reset">초기화</button></div>
+<div class="bottom"><h2>탈출속도와 비교</h2><div><span id="ratioText">계산 전</span></div><div class="bar"><div id="ratioBar"></div></div></div>
+
+</aside></div>
+
+</main>
+<script>
+const G=6.67430e-11,M=5.9722e24,R=6.371e6,mu=G*M,ve0=Math.sqrt(2*mu/R),BURN=10;
+const canvas=document.getElementById('space'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);let r=R,v=0,t=0,running=false,frame=0,last=0,finished=false,burned=false;
+const fmt=n=>Number(n).toLocaleString('ko-KR',{maximumFractionDigits:2});
+function setStatus(kind,msg){$('status').className='status '+kind;$('status').textContent=msg}
+function reset(){r=R;v=0;t=0;finished=false;running=false;burned=false;last=0;update();draw();setStatus('neutral','질량과 추진력을 설정한 뒤 시작하세요.');}
+function update(){const alt=Math.max(0,r-R),ke=.5*v*v/1e6,E=(.5*v*v-mu/r)/1e6,escape=Math.sqrt(2*mu/r),ratio=v/escape*100;$('alt').textContent=fmt(alt/1000)+' km';$('vel').textContent=fmt(Math.abs(v)/1000)+' km/s';$('ke').textContent=fmt(ke)+' MJ/kg';$('energy').textContent=fmt(E)+' MJ/kg';$('ratioText').textContent=fmt(ratio)+'% ('+(v>=escape?'탈출속도 이상':'탈출속도 미만')+')';$('ratioBar').style.width=Math.min(100,ratio)+'%';}
+function draw(){
+  const w=canvas.width,h=canvas.height;
+  const cx=w/2;
+  const altitude=Math.max(0,r-R);
+  const travel=Math.log1p(altitude/1000);
+  const earth=76;
+  // 카메라가 로켓을 따라가므로 로켓은 화면 안에 남고 지구와 별이 뒤로 이동
+  const rocketTop=Math.max(42,h*0.29);
+  const cy=rocketTop+58+earth+travel*80;
+  ctx.clearRect(0,0,w,h);
+
+  // 별은 고도에 따라 아래쪽으로 흘러가며 공간 이동을 표현
+  const starScroll=travel*120;
+  for(let i=0;i<100;i++){
+    const x=((Math.sin(i*127.1+31)*43758.5453)%1+1)%1*w;
+    const baseY=((Math.sin(i*269.5+19)*24634.6345)%1+1)%1*h;
+    const y=(baseY+starScroll*(0.55+(i%5)*0.14))%h;
+    const size=i%9===0?2:1.4;
+    ctx.fillStyle=i%7===0?'rgba(210,235,255,.9)':'rgba(190,220,255,.55)';
+    ctx.fillRect(x,y,size,size);
+  }
+
+  // 지구의 대기층 발광 효과
+  const atmosphere=ctx.createRadialGradient(cx,cy,earth*.82,cx,cy,earth*1.42);
+  atmosphere.addColorStop(0,'rgba(54,164,255,0)');
+  atmosphere.addColorStop(.78,'rgba(54,164,255,.10)');
+  atmosphere.addColorStop(1,'rgba(54,164,255,0)');
+  ctx.fillStyle=atmosphere;
+  ctx.beginPath();
+  ctx.arc(cx,cy,earth*1.42,0,Math.PI*2);
+  ctx.fill();
+
+  // 지구 표면을 원 안에 제한하고 바다를 입체적으로 채움
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx,cy,earth,0,Math.PI*2);
+  ctx.clip();
+
+  const ocean=ctx.createRadialGradient(cx-earth*.38,cy-earth*.52,4,cx,cy,earth*1.35);
+  ocean.addColorStop(0,'#83d5f2');
+  ocean.addColorStop(.28,'#258fca');
+  ocean.addColorStop(.68,'#11619e');
+  ocean.addColorStop(1,'#061c43');
+  ctx.fillStyle=ocean;
+  ctx.fillRect(cx-earth,cy-earth,earth*2,earth*2);
+
+  // 대륙을 곡선으로 표현
+  ctx.save();
+  ctx.translate(cx,cy);
+  const land=ctx.createLinearGradient(-45,-65,55,65);
+  land.addColorStop(0,'#a9c98a');
+  land.addColorStop(.55,'#5f9d69');
+  land.addColorStop(1,'#315f4b');
+  ctx.fillStyle=land;
+  ctx.strokeStyle='rgba(220,238,190,.35)';
+  ctx.lineWidth=1.1;
+
+  // 북아메리카
+  ctx.beginPath();
+  ctx.moveTo(-66,-40);
+  ctx.bezierCurveTo(-55,-62,-31,-61,-22,-48);
+  ctx.bezierCurveTo(-12,-42,-19,-31,-29,-27);
+  ctx.bezierCurveTo(-34,-17,-43,-12,-48,-2);
+  ctx.bezierCurveTo(-59,-9,-61,-23,-70,-27);
+  ctx.closePath();ctx.fill();ctx.stroke();
+
+  // 남아메리카
+  ctx.beginPath();
+  ctx.moveTo(-30,-4);
+  ctx.bezierCurveTo(-18,-5,-12,3,-16,14);
+  ctx.bezierCurveTo(-18,27,-25,42,-29,53);
+  ctx.bezierCurveTo(-37,40,-39,25,-37,12);
+  ctx.bezierCurveTo(-43,5,-39,-1,-30,-4);
+  ctx.closePath();ctx.fill();ctx.stroke();
+
+  // 유럽과 아프리카
+  ctx.beginPath();
+  ctx.moveTo(1,-43);
+  ctx.bezierCurveTo(12,-50,26,-43,28,-34);
+  ctx.bezierCurveTo(38,-29,36,-20,26,-17);
+  ctx.bezierCurveTo(21,-11,12,-14,7,-20);
+  ctx.bezierCurveTo(-2,-24,-7,-34,1,-43);
+  ctx.closePath();ctx.fill();ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(5,-13);
+  ctx.bezierCurveTo(21,-18,33,-8,31,7);
+  ctx.bezierCurveTo(27,22,20,39,11,45);
+  ctx.bezierCurveTo(2,35,-2,20,-5,7);
+  ctx.bezierCurveTo(-8,-2,-3,-10,5,-13);
+  ctx.closePath();ctx.fill();ctx.stroke();
+
+  // 아시아
+  ctx.beginPath();
+  ctx.moveTo(28,-48);
+  ctx.bezierCurveTo(43,-58,63,-47,68,-34);
+  ctx.bezierCurveTo(64,-20,52,-17,45,-10);
+  ctx.bezierCurveTo(35,-11,33,-22,25,-25);
+  ctx.bezierCurveTo(19,-33,19,-42,28,-48);
+  ctx.closePath();ctx.fill();ctx.stroke();
+
+  // 구름층: 대륙 위를 가로지르는 얇은 곡선
+  ctx.lineCap='round';
+  ctx.lineWidth=5;
+  ctx.strokeStyle='rgba(238,248,255,.34)';
+  ctx.beginPath();ctx.moveTo(-68,-8);ctx.bezierCurveTo(-48,-23,-27,-14,-12,-20);ctx.bezierCurveTo(4,-26,20,-18,42,-28);ctx.stroke();
+  ctx.lineWidth=3.5;
+  ctx.strokeStyle='rgba(255,255,255,.28)';
+  ctx.beginPath();ctx.moveTo(-49,26);ctx.bezierCurveTo(-29,15,-16,24,1,18);ctx.bezierCurveTo(20,10,35,20,61,8);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(-4,-58);ctx.bezierCurveTo(14,-48,34,-55,49,-43);ctx.stroke();
+  ctx.restore();
+
+  // 지구 가장자리의 명암과 대기층
+  const shade=ctx.createLinearGradient(cx-earth,cy-earth,cx+earth,cy+earth);
+  shade.addColorStop(0,'rgba(255,255,255,.10)');
+  shade.addColorStop(.55,'rgba(0,8,25,0)');
+  shade.addColorStop(1,'rgba(0,5,22,.48)');
+  ctx.fillStyle=shade;
+  ctx.fillRect(cx-earth,cy-earth,earth*2,earth*2);
+  ctx.restore();
+
+  // 지구의 푸른 대기 테두리
+  ctx.beginPath();
+  ctx.arc(cx,cy,earth,0,Math.PI*2);
+  ctx.strokeStyle='rgba(125,211,255,.9)';
+  ctx.lineWidth=2.2;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx,cy,earth+3,Math.PI*1.08,Math.PI*1.92);
+  ctx.strokeStyle='rgba(95,190,255,.5)';
+  ctx.lineWidth=3;
+  ctx.stroke();
+
+  // 카메라가 로켓을 따라가므로 로켓은 화면 안쪽에 계속 표시
+  // 고도가 높아질수록 지구가 화면 아래로 멀어짐
+
+  // 로켓 본체와 노즈콘
+  ctx.save();
+  ctx.translate(cx,rocketTop);
+
+  // 추진 중일 때만 엔진 불꽃 표시
+  if(running && t<BURN){
+    const flameLength=15+Math.random()*9;
+    const glow=ctx.createRadialGradient(0,58,1,0,63,22);
+    glow.addColorStop(0,'rgba(255,205,105,.65)');
+    glow.addColorStop(1,'rgba(255,100,35,0)');
+    ctx.fillStyle=glow;
+    ctx.beginPath();ctx.ellipse(0,64,14,20,0,0,Math.PI*2);ctx.fill();
+    const flame=ctx.createLinearGradient(0,53,0,53+flameLength);
+    flame.addColorStop(0,'#fff6c7');
+    flame.addColorStop(.28,'#72d9ff');
+    flame.addColorStop(.68,'#ffb34f');
+    flame.addColorStop(1,'rgba(255,90,35,0)');
+    ctx.fillStyle=flame;
+    ctx.beginPath();ctx.moveTo(-5,52);ctx.quadraticCurveTo(-3,59,0,53+flameLength);ctx.quadraticCurveTo(3,59,5,52);ctx.closePath();ctx.fill();
+  }
+
+  // 엔진 노즐
+  const nozzle=ctx.createLinearGradient(-7,0,7,0);
+  nozzle.addColorStop(0,'#344458');nozzle.addColorStop(.5,'#aebdca');nozzle.addColorStop(1,'#26374b');
+  ctx.fillStyle=nozzle;
+  ctx.beginPath();ctx.moveTo(-5,43);ctx.lineTo(5,43);ctx.lineTo(8,55);ctx.lineTo(-8,55);ctx.closePath();ctx.fill();
+  ctx.strokeStyle='#d6e0e9';ctx.lineWidth=1;ctx.stroke();
+
+  // 꼬리 날개
+  ctx.fillStyle='#c4d0dc';
+  ctx.beginPath();ctx.moveTo(-6,36);ctx.lineTo(-14,51);ctx.lineTo(-7,48);ctx.lineTo(-5,43);ctx.closePath();ctx.fill();
+  ctx.beginPath();ctx.moveTo(6,36);ctx.lineTo(14,51);ctx.lineTo(7,48);ctx.lineTo(5,43);ctx.closePath();ctx.fill();
+
+  // 로켓 본체의 금속성 그라데이션
+  const body=ctx.createLinearGradient(-8,0,8,0);
+  body.addColorStop(0,'#62768c');
+  body.addColorStop(.22,'#e8f0f6');
+  body.addColorStop(.52,'#ffffff');
+  body.addColorStop(.78,'#b9c9d8');
+  body.addColorStop(1,'#52667d');
+  ctx.fillStyle=body;
+  ctx.beginPath();
+  ctx.moveTo(-6,15);
+  ctx.lineTo(-6,43);
+  ctx.quadraticCurveTo(0,47,6,43);
+  ctx.lineTo(6,15);
+  ctx.closePath();ctx.fill();
+
+  // 뾰족한 로켓 앞부분
+  const nose=ctx.createLinearGradient(-7,0,7,0);
+  nose.addColorStop(0,'#8799aa');nose.addColorStop(.5,'#f7fbff');nose.addColorStop(1,'#8295a8');
+  ctx.fillStyle=nose;
+  ctx.beginPath();ctx.moveTo(0,0);ctx.quadraticCurveTo(2,6,6,15);ctx.lineTo(-6,15);ctx.quadraticCurveTo(-2,6,0,0);ctx.closePath();ctx.fill();
+
+  // 로켓의 창문
+  ctx.beginPath();ctx.arc(0,24,3.2,0,Math.PI*2);
+  ctx.fillStyle='#163e63';ctx.fill();
+  ctx.strokeStyle='#d8f3ff';ctx.lineWidth=1.2;ctx.stroke();
+  ctx.beginPath();ctx.arc(-1,23,1,0,Math.PI*2);ctx.fillStyle='#9de5ff';ctx.fill();
+
+  // 몸체의 구분선과 표시 띠
+  ctx.fillStyle='#d84d43';ctx.fillRect(-6,31,12,3);
+  ctx.fillStyle='#7c8fa2';ctx.fillRect(-6,39,12,1.5);
+  ctx.fillStyle='rgba(40,63,84,.65)';ctx.fillRect(-1,17,1,10);
+  ctx.restore();
+
+  // 지구와 로켓 이름 및 고도 표시
+  ctx.fillStyle='#d8e8fa';
+  ctx.font='13px system-ui';
+  ctx.textAlign='left';
+  ctx.fillText('로켓',Math.min(w-55,cx+20),Math.max(18,rocketTop+24));
+  ctx.fillStyle='#d8e8fa';
+  ctx.font='14px system-ui';
+  ctx.fillText('현재 고도: '+fmt(altitude/1000)+' km',18,26);
+  ctx.textAlign='center';
+  ctx.fillStyle='#d7efff';
+  ctx.font='13px system-ui';
+  ctx.fillText('지구',cx,cy+5);
+}
+
+// 화면 크기에 맞춰 캔버스의 실제 그리기 영역도 함께 조절
+function resizeCanvas(){
+  const rect=canvas.getBoundingClientRect();
+  const width=Math.max(1,Math.round(rect.width));
+  const height=Math.max(1,Math.round(rect.height));
+  if(canvas.width!==width||canvas.height!==height){
+    canvas.width=width;
+    canvas.height=height;
+    draw();
+  }
+}
+
+// 브라우저 창 크기가 바뀌면 전체 화면 배치에 맞춰 다시 그림
+if('ResizeObserver' in window){
+  const canvasObserver=new ResizeObserver(resizeCanvas);
+  canvasObserver.observe(canvas);
+}else{
+  window.addEventListener('resize',resizeCanvas);
+}
+function step(dt){const n=Math.max(1,Math.ceil(dt/0.05)),ds=dt/n;for(let i=0;i<n;i++){const thrust=(!burned&&t<BURN)?Number($('thrust').value):0,mass=Number($('mass').value),a=thrust/mass-mu/(r*r);v+=a*ds;r+=v*ds;t+=ds;if(t>=BURN)burned=true;if(r<R){r=R;v=0;running=false;finished=true;setStatus('warn','추진력이 중력을 이기지 못해 지표면으로 돌아왔습니다.');break;}}
+}
+function animate(now){if(!running)return;let dt=Math.min(.08,(now-last)/1000||0);last=now;step(dt*Number($('scale').value)*60);update();draw();if(running)frame=requestAnimationFrame(animate)}
+$('start').onclick=()=>{if(finished)reset();if(!running){running=true;last=0;frame=requestAnimationFrame(animate);setStatus('neutral','추진력이 10초 동안 작용한 뒤 중력만으로 운동합니다.')}};$('pause').onclick=()=>{running=false;cancelAnimationFrame(frame);setStatus('neutral','시뮬레이션을 일시정지했습니다.');};$('reset').onclick=reset;
+$('mass').oninput=()=>{$('massVal').textContent=fmt($('mass').value)+' kg';reset()};$('thrust').oninput=()=>{$('thrustVal').textContent=fmt($('thrust').value)+' N';reset()};$('scale').oninput=()=>$('scaleVal').textContent=Number($('scale').value).toFixed(1)+'배';
+$('massVal').textContent=fmt($('mass').value)+' kg';$('thrustVal').textContent=fmt($('thrust').value)+' N';resizeCanvas();reset();
+</script></body></html>
